@@ -411,7 +411,37 @@ int GvrsElementWriteFloat(GvrsElement* element, int gridRow, int gridColumn, flo
 			i = s.iFillValue;
 		}
 		else {
-			i = (int)(value * s.scale - s.offset);
+			float scaled = (value - s.offset) * s.scale;
+			if (!isfinite(scaled)) {
+				return GVRSERR_INVALID_PARAMETER;
+			}
+			// A float range set with a negative scale has reversed codes.
+			int low = s.iMinValue < s.iMaxValue ? s.iMinValue : s.iMaxValue;
+			int high = s.iMinValue < s.iMaxValue ? s.iMaxValue : s.iMinValue;
+			if (scaled <= (float)INT32_MIN || scaled >= (float)INT32_MAX) {
+				// Extreme codes can round to +/-2^31 before the cast.
+				i = scaled < 0 ? low : high;
+				if (i / s.scale + s.offset != value) {
+					if (value != s.fillValue) {
+						return GVRSERR_INVALID_PARAMETER;
+					}
+					i = s.iFillValue;
+				}
+			}
+			else {
+				i = (int)scaled;
+				// Keep truncation unless a neighboring code exactly recovers
+				// a value that lost precision in the inverse transform.
+				float decoded = i / s.scale + s.offset;
+				if (decoded != value) {
+					int step = (value > decoded) == (s.scale > 0) ? 1 : -1;
+					int next = i + step;
+					if ((next >= low && next <= high && next / s.scale + s.offset == value) ||
+						(next == s.iFillValue && value == s.fillValue)) {
+						i = next;
+					}
+				}
+			}
 		}
 		((int*)data)[indexInTile] = i;
 		return 0;
